@@ -162,31 +162,21 @@ select:focus-visible {
   opacity: 1;
 }
 
-@keyframes portal-wobble {
-  0%,
-  100% {
-    border-radius: 48% 52% 47% 53% / 52% 46% 54% 48%;
-  }
-  34% {
-    border-radius: 54% 46% 52% 48% / 47% 54% 46% 53%;
-  }
-  67% {
-    border-radius: 46% 54% 49% 51% / 54% 48% 52% 46%;
-  }
+.portal-gate,
+.portal-cover-circle {
+  pointer-events: none;
+  position: fixed;
+  /* `translate` stays off Framer's `transform: scale()` so these grow on
+     the compositor instead of relayouting. */
+  translate: -50% -50%;
+  transform-origin: center;
+  will-change: transform, opacity;
 }
 
 .portal-gate {
-  pointer-events: none;
-  position: fixed;
   z-index: 101;
   overflow: visible;
-  /* `translate` stays off Framer's `transform: scale()` so the vortex can
-     grow on the compositor instead of relayouting the filtered SVG. */
-  translate: -50% -50%;
-  transform-origin: center;
   backface-visibility: hidden;
-  will-change: transform, opacity;
-  animation: portal-wobble 1.1s ease-in-out infinite;
 }
 
 .portal-gate-svg {
@@ -197,10 +187,26 @@ select:focus-visible {
   overflow: visible;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .portal-gate {
-    animation: none;
+/* Compositor-only stand-in for an animated `clip-path: ellipse()` cover —
+   scaling a small circle is GPU-transform work, clipping the full viewport
+   every frame is not. */
+.portal-cover-circle {
+  border-radius: 9999px;
+}
+
+@keyframes portal-vortex-spin {
+  to {
+    transform: rotate(360deg);
   }
+}
+
+/* CSS animation instead of SMIL <animateTransform> — SMIL transforms are
+   recomputed on the main thread every tick, CSS transform animation is
+   compositor-driven. */
+.portal-vortex-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: portal-vortex-spin linear infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

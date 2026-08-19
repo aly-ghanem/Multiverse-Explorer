@@ -17,6 +17,10 @@ const OPEN_MS = 340;
 const MIN_EXPAND_MS = 420;
 const COVER_NAV_MS = 280;
 const PORTAL_ASPECT = 0.84;
+// Base size for the cover circle before it's scaled up to cover the
+// viewport. Not 1-2px: a larger base means fewer GPU raster-scale
+// thresholds get crossed while it grows, so less re-rasterization mid-tween.
+const COVER_BASE_PX = 100;
 
 function coverRadius(x: number, y: number, vw: number, vh: number): number {
   const dx = Math.max(x, vw - x);
@@ -24,10 +28,14 @@ function coverRadius(x: number, y: number, vw: number, vh: number): number {
   return Math.ceil(Math.hypot(dx, dy)) + 12;
 }
 
+/**
+ * Filter-free vortex — no feTurbulence/feDisplacementMap/feGaussianBlur (those
+ * are CPU-rasterized per pixel and get recomputed every frame, which is what
+ * made the gate janky). Rotating gradient ellipses read just as smooth and
+ * stay compositor-cheap on every device, so this is used everywhere now.
+ */
 function PortalVortex() {
   const reactId = useId().replace(/:/g, "");
-  const gooId = `portal-goo-${reactId}`;
-  const glowId = `portal-glow-${reactId}`;
   const holeId = `portal-hole-${reactId}`;
   const rimId = `portal-rim-${reactId}`;
   const swirlId = `portal-swirl-${reactId}`;
@@ -35,32 +43,6 @@ function PortalVortex() {
   return (
     <svg className="portal-gate-svg" viewBox="0 0 200 200" aria-hidden="true">
       <defs>
-        <filter id={gooId} x="-24%" y="-24%" width="148%" height="148%">
-          <feTurbulence
-            type="fractalNoise"
-            baseFrequency="0.016"
-            numOctaves="3"
-            seed="4"
-            result="noise"
-          >
-            <animate
-              attributeName="baseFrequency"
-              values="0.012;0.024;0.012"
-              dur="1.4s"
-              repeatCount="indefinite"
-            />
-          </feTurbulence>
-          <feDisplacementMap
-            in="SourceGraphic"
-            in2="noise"
-            scale="18"
-            xChannelSelector="R"
-            yChannelSelector="G"
-          />
-        </filter>
-        <filter id={glowId} x="-40%" y="-40%" width="180%" height="180%">
-          <feGaussianBlur stdDeviation="6" />
-        </filter>
         <radialGradient id={holeId} cx="46%" cy="42%" r="58%">
           <stop offset="0%" stopColor="#000000" />
           <stop offset="42%" stopColor="#031204" />
@@ -83,79 +65,30 @@ function PortalVortex() {
         </linearGradient>
       </defs>
 
-      <ellipse
-        cx="100"
-        cy="100"
-        rx="92"
-        ry="78"
-        fill="#97f53c"
-        opacity="0.28"
-        filter={`url(#${glowId})`}
-      />
-
-      <g filter={`url(#${gooId})`}>
-        <g>
-          <animateTransform
-            attributeName="transform"
-            type="rotate"
-            from="0 100 100"
-            to="360 100 100"
-            dur="1.05s"
-            repeatCount="indefinite"
-          />
-          <ellipse
-            cx="100"
-            cy="100"
-            rx="78"
-            ry="66"
-            fill={`url(#${swirlId})`}
-          />
-        </g>
-        <g>
-          <animateTransform
-            attributeName="transform"
-            type="rotate"
-            from="360 100 100"
-            to="0 100 100"
-            dur="0.72s"
-            repeatCount="indefinite"
-          />
-          <ellipse
-            cx="100"
-            cy="100"
-            rx="70"
-            ry="58"
-            fill="none"
-            stroke="#d8ff4a"
-            strokeWidth="11"
-            strokeDasharray="38 22 16 28"
-            opacity="0.9"
-          />
-        </g>
-        <g>
-          <animateTransform
-            attributeName="transform"
-            type="rotate"
-            from="0 100 100"
-            to="-360 100 100"
-            dur="1.55s"
-            repeatCount="indefinite"
-          />
-          <ellipse
-            cx="100"
-            cy="100"
-            rx="58"
-            ry="48"
-            fill="none"
-            stroke="#245c10"
-            strokeWidth="16"
-            strokeDasharray="24 18 40 14"
-            opacity="0.85"
-          />
-        </g>
-        <ellipse cx="100" cy="100" rx="84" ry="71" fill={`url(#${rimId})`} />
-        <ellipse cx="100" cy="100" rx="46" ry="38" fill={`url(#${holeId})`} />
+      <g
+        className="portal-vortex-ring"
+        style={{ animationDuration: "1.05s" }}
+      >
+        <ellipse cx="100" cy="100" rx="78" ry="66" fill={`url(#${swirlId})`} />
       </g>
+      <g
+        className="portal-vortex-ring"
+        style={{ animationDuration: "0.72s", animationDirection: "reverse" }}
+      >
+        <ellipse
+          cx="100"
+          cy="100"
+          rx="70"
+          ry="58"
+          fill="none"
+          stroke="#d8ff4a"
+          strokeWidth="11"
+          strokeDasharray="38 22 16 28"
+          opacity="0.9"
+        />
+      </g>
+      <ellipse cx="100" cy="100" rx="84" ry="71" fill={`url(#${rimId})`} />
+      <ellipse cx="100" cy="100" rx="46" ry="38" fill={`url(#${holeId})`} />
     </svg>
   );
 }
@@ -218,11 +151,12 @@ export function PortalGate({
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     const radius = coverRadius(request.x, request.y, vw, vh);
-    const origin = `${String(request.x)}px ${String(request.y)}px`;
     const openWidth = Math.max(request.rect.width * 1.55, 196);
     return {
-      startClip: `ellipse(0px ${String(0 * PORTAL_ASPECT)}px at ${origin})`,
-      endClip: `ellipse(${String(radius)}px ${String(radius * PORTAL_ASPECT)}px at ${origin})`,
+      // Target scale for the cover circle (transform, not clip-path) to
+      // fully cover the viewport from the click point.
+      coverScaleX: (radius * 2) / COVER_BASE_PX,
+      coverScaleY: (radius * 2 * PORTAL_ASPECT) / COVER_BASE_PX,
       openWidth,
       coverWidth: radius * 2.2,
     };
@@ -243,17 +177,32 @@ export function PortalGate({
       <div className="fixed inset-0 z-[99] cursor-wait" />
       <motion.div
         aria-hidden="true"
-        className="fixed inset-0 z-[100] bg-void"
+        className={
+          prefersReducedMotion
+            ? "fixed inset-0 z-[100] bg-void"
+            : "portal-cover-circle z-[100] bg-void"
+        }
+        style={
+          prefersReducedMotion
+            ? undefined
+            : {
+                top: request.y,
+                left: request.x,
+                width: COVER_BASE_PX,
+                height: COVER_BASE_PX,
+              }
+        }
         initial={
           prefersReducedMotion
             ? { opacity: 0 }
-            : { clipPath: geometry.startClip, opacity: 1 }
+            : { scaleX: 0, scaleY: 0, opacity: 1 }
         }
         animate={
           prefersReducedMotion
             ? { opacity: revealing ? 0 : 1 }
             : {
-                clipPath: opened ? geometry.endClip : geometry.startClip,
+                scaleX: opened ? geometry.coverScaleX : 0,
+                scaleY: opened ? geometry.coverScaleY : 0,
                 opacity: revealing ? 0 : 1,
               }
         }
