@@ -2,6 +2,8 @@ import type { Metadata, Viewport } from "next";
 import { IBM_Plex_Mono, Manrope, Space_Grotesk } from "next/font/google";
 import type { ReactNode } from "react";
 
+import { AppIntroSound } from "@/components/audio/AppIntroSound";
+
 import "./globals.css";
 
 const spaceGrotesk = Space_Grotesk({
@@ -52,6 +54,7 @@ export default function RootLayout({ children }: RootLayoutProps) {
         suppressHydrationWarning
       >
         {children}
+        <AppIntroSound />
       </body>
     </html>
   );

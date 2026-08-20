@@ -98,9 +98,14 @@ body {
   color: var(--portal-ink);
 }
 
-:focus-visible {
-  outline: 2px solid var(--portal);
-  outline-offset: 2px;
+/* Layered so component-level overrides (e.g. Tailwind's `outline-none`) can
+   win — an unlayered rule here would always beat layered utility classes
+   regardless of source order or specificity. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--portal);
+    outline-offset: 2px;
+  }
 }
 
 input:focus-visible,
